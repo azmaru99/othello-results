@@ -18,13 +18,15 @@
   const cache = {};
 
   /* ---------------- すべての大会・選手（players.json は必要になったときだけ読む） ---------------- */
-  // players.json  t: [id, 日付, 大会名, 人数, 回戦数, 種類(1=メジャー, 2=予選)]
+  // players.json  blocks: ブロック名の一覧
+  //               t: [id, 日付, 大会名, 人数, 回戦数, 種類(1=メジャー, 2=予選), ブロック(blocks の位置)]
   //               p: [キー, 名前, 別表記, 地区, 段位, [[大会の位置, 順位, 勝, 敗, 分, 大会後レート], ...]]
-  let ALL = null, allLoading = null;
+  let ALL = null, allLoading = null, BLOCKS = [];
   function loadAll() {
     if (ALL) return Promise.resolve(ALL);
     if (!allLoading) allLoading = getJson('players.json').then(d => {
-      const T = d.t.map(([id, date, name, count, rounds, kind]) => ({ id, date, name, count, rounds, major: !!(kind & 1), prelim: !!(kind & 2), winner: null }));
+      BLOCKS = d.blocks || [];
+      const T = d.t.map(([id, date, name, count, rounds, kind, b]) => ({ id, date, name, count, rounds, major: !!(kind & 1), prelim: !!(kind & 2), block: BLOCKS[b] || '', winner: null }));
       const byId = new Map(T.map(t => [t.id, t]));
       const P = d.p.map(([key, name, other, region, dan, e]) => {
         const p = { key, name, other: other ? other.split('|') : [], region, dan, e: e.map(([ti, rank, w, l, d, rate]) => ({ t: T[ti], rank, w, l, d, rate })) };
@@ -50,6 +52,27 @@
       if (!x.t.prelim && x.rank >= 1 && x.rank <= 3) m[x.rank - 1]++;
     }
     return m;
+  }
+  const blockLabel = b => !b ? 'ブロック不明' : b === '全国' ? '全国大会' : b + 'ブロック';
+  function blockMedals(p, b) {
+    p.bm = p.bm || {};
+    return p.bm[b] || (p.bm[b] = medals(p.e, x => x.t.block === b));
+  }
+  // 選手ページ：ブロックごとの出場・入賞・勝敗
+  function blockTable(p) {
+    const rows = BLOCKS.map(b => {
+      const e = p.e.filter(x => x.t.block === b);
+      if (!e.length) return '';
+      const m = blockMedals(p, b);
+      const w = e.reduce((s, x) => s + x.w, 0), l = e.reduce((s, x) => s + x.l, 0), d = e.reduce((s, x) => s + x.d, 0);
+      const rate = w + l + d ? Math.round((w + d / 2) / (w + l + d) * 1000) / 10 : null;
+      return `<tr data-block="${esc(b)}" tabindex="0" role="button" aria-pressed="false">
+        <td>${esc(b)}</td><td class="num m">${e.length}</td><td class="num g">${m[0] || ''}</td><td class="num">${m[1] || ''}</td><td class="num">${m[2] || ''}</td>
+        <td class="num">${w}勝${l}敗${d ? d + '分' : ''}</td><td class="num m">${rate == null ? '' : rate.toFixed(1) + '%'}</td></tr>`;
+    }).join('');
+    return rows ? `<section><h2 class="sec">ブロック別の成績</h2>
+      <div class="tablewrap"><table class="ranking blocks"><thead><tr><th>ブロック</th><th>出場</th><th>優勝</th><th>準優勝</th><th>3位</th><th>勝敗</th><th>勝率</th></tr></thead><tbody>${rows}</tbody></table></div>
+      <p class="note">行を押すと、そのブロックの大会だけを下に表示します。ブロックは大会名（地名）から、わからないときは参加者の地区から決めています。</p></section>` : '';
   }
   const playerKey = (pid, name) => pid ? String(pid) : 'n:' + name;
   const playerHref = key => '#/p/' + encodeURIComponent(key);
@@ -225,7 +248,7 @@
       <header>
         <div class="eyebrow">${T.event ? `<a href="#/">← メジャー大会</a>` : `<a href="#/all/${T.date.slice(0, 4)}">← ${T.date.slice(0, 4)}年の大会</a>`} ・ ${ymd(T.date)}</div>
         <h1>${esc(tTitle(T))}${T.event && T.division !== '本戦' ? `<br><span style="font-size:.7em">${esc(T.division)}</span>` : ''}</h1>
-        <div class="meta">${P.length}名参加 ・ ${T.rounds}回戦${yearsHint} ・ <a href="${SRC}${T.id}" target="_blank" rel="noopener">連盟レーティングの元ページ</a></div>
+        <div class="meta">${T.event ? '全国大会' : esc(blockLabel(T.block))} ・ ${P.length}名参加 ・ ${T.rounds}回戦${yearsHint} ・ <a href="${esc(T.src || SRC + T.id)}" target="_blank" rel="noopener">${T.src ? '元のページ（自作レーティングサイト）' : '連盟レーティングの元ページ'}</a></div>
       </header>
       ${sibs.length > 1 ? `<nav class="sib" aria-label="同じ大会のほかの部門">${sibs.map(s => `<a href="#/t/${s.id}" ${s.id === T.id ? 'aria-current="page"' : ''}>${esc(s.division)}</a>`).join('')}</nav>` : ''}
       ${top.length ? `<section class="final">
@@ -238,7 +261,7 @@
         <button role="tab" data-tab="games" aria-selected="${view.tab === 'games'}">対局表</button>
       </div>
       <div id="body"></div>
-      <footer>出典：<a href="${SRC}${T.id}" target="_blank" rel="noopener">日本オセロ連盟レーティング「${esc(T.name)}」</a>。順位は元ページの掲載順。名前をタップすると全対局が見られます。</footer>`;
+      <footer>出典：<a href="${esc(T.src || SRC + T.id)}" target="_blank" rel="noopener">${T.src ? '自作レーティングサイト' : '日本オセロ連盟レーティング'}「${esc(T.name)}」</a>${T.src ? '（連盟のページにまだ載っていない大会。石数の記録なし）' : ''}。順位は元ページの掲載順。名前をタップすると全対局が見られます。</footer>`;
     app.querySelectorAll('[data-tab]').forEach(b => b.addEventListener('click', () => {
       view.tab = b.dataset.tab;
       app.querySelectorAll('[data-tab]').forEach(x => x.setAttribute('aria-selected', x === b));
@@ -372,7 +395,6 @@
     document.title = '選手の戦績 | メジャー大会戦績';
     if (!ALL) loading('players');
     try { await loadAll(); } catch (e) { return failed(); }
-    const chip = (v, l) => `<button class="chip" data-scope="${v}" aria-pressed="${pv.scope === v}">${l}</button>`;
     app.innerHTML = `${nav('players')}
       <header>
         <div class="eyebrow">連盟レーティングの全${ALL.T.length.toLocaleString()}大会から</div>
@@ -402,32 +424,37 @@
           </a>`).join('')}</div>` : '<p class="empty">該当する選手がいません。</p>';
         return;
       }
-      const k = pv.scope === 'major' ? 'major' : 'all';
-      const top = ALL.P.filter(p => p[k][0] + p[k][1] + p[k][2] > 0)
-        .sort((a, b) => b[k][0] - a[k][0] || b[k][1] - a[k][1] || b[k][2] - a[k][2] || a[k][3] - b[k][3]).slice(0, 100);
+      // 'all'・'major'・'b:ブロック名'
+      if (pv.scope.startsWith('b:') && !BLOCKS.includes(pv.scope.slice(2))) pv.scope = 'all';
+      const of = pv.scope === 'all' ? (p => p.all) : pv.scope === 'major' ? (p => p.major) : (p => blockMedals(p, pv.scope.slice(2)));
+      const top = ALL.P.map(p => [p, of(p)]).filter(([, m]) => m[0] + m[1] + m[2] > 0)
+        .sort(([, a], [, b]) => b[0] - a[0] || b[1] - a[1] || b[2] - a[2] || a[3] - b[3]).slice(0, 100);
       let rank = 0, prev = '';
-      const rows = top.map((p, i) => {
-        const sig = p[k].slice(0, 3).join(',');
+      const rows = top.map(([p, m], i) => {
+        const sig = m.slice(0, 3).join(',');
         if (sig !== prev) { rank = i + 1; prev = sig; }
         return `<tr><td class="num c">${rank}</td>
           <td><a href="${playerHref(p.key)}">${esc(p.name)}</a><small>${esc(p.region)}</small></td>
-          <td class="num g">${p[k][0] || ''}</td><td class="num">${p[k][1] || ''}</td><td class="num">${p[k][2] || ''}</td><td class="num m">${p[k][3]}</td></tr>`;
+          <td class="num g">${m[0] || ''}</td><td class="num">${m[1] || ''}</td><td class="num">${m[2] || ''}</td><td class="num m">${m[3]}</td></tr>`;
       }).join('');
-      el.innerHTML = `<div class="tools"><div class="chips">${chip('all', 'すべての大会')}${chip('major', 'メジャー大会（名人戦・全日本・王座戦）')}</div></div>
-        <h2 class="sec">優勝回数ランキング</h2>
-        <div class="tablewrap"><table class="ranking"><thead><tr><th>順位</th><th>選手</th><th>優勝</th><th>準優勝</th><th>3位</th><th>出場</th></tr></thead><tbody>${rows}</tbody></table></div>`;
-      el.querySelectorAll('[data-scope]').forEach(b => b.addEventListener('click', () => { pv.scope = b.dataset.scope; ls.set('scope', pv.scope); renderPlayersBody(); }));
+      const opt = (v, l) => `<option value="${esc(v)}"${pv.scope === v ? ' selected' : ''}>${esc(l)}</option>`;
+      el.innerHTML = `<div class="tools"><label class="sel">対象の大会
+          <select id="scope">${opt('all', 'すべての大会')}${opt('major', 'メジャー大会（名人戦・全日本・王座戦）')}
+            <optgroup label="ブロックごと">${BLOCKS.map(b => opt('b:' + b, blockLabel(b))).join('')}</optgroup></select></label></div>
+        <h2 class="sec">優勝回数ランキング<small>${esc(pv.scope.startsWith('b:') ? blockLabel(pv.scope.slice(2)) : pv.scope === 'major' ? 'メジャー大会' : 'すべての大会')}</small></h2>
+        ${rows ? `<div class="tablewrap"><table class="ranking"><thead><tr><th>順位</th><th>選手</th><th>優勝</th><th>準優勝</th><th>3位</th><th>出場</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="empty">入賞した選手がいません。</p>'}`;
+      el.querySelector('#scope').addEventListener('change', e => { pv.scope = e.target.value; ls.set('scope', pv.scope); renderPlayersBody(); });
     }
   }
 
   /* ---------------- 選手ページ ---------------- */
-  const sv = { key: null, f: 'all', q: '' };
+  const sv = { key: null, f: 'all', q: '', b: '' };
   async function renderPlayer(key) {
     if (!ALL) loading('players');
     try { await loadAll(); } catch (e) { return failed(); }
     const p = ALL.byKey.get(key);
     if (!p) { app.innerHTML = `${nav('players')}<p class="empty">この選手は見つかりませんでした。</p>`; return; }
-    if (sv.key !== key) Object.assign(sv, { key, f: 'all', q: '' });
+    if (sv.key !== key) Object.assign(sv, { key, f: 'all', q: '', b: '' });
     document.title = `${p.name} の戦績 | メジャー大会戦績`;
     const tile = (n, l, cls = '') => `<div class="tile${cls}"><b class="num">${n}</b><span>${l}</span></div>`;
     const tiles = m => `${tile(m[0], '優勝', ' gold')}${tile(m[1], '準優勝')}${tile(m[2], '3位')}${tile(m[3], '出場')}`;
@@ -447,13 +474,23 @@
         <div class="ttl"><h2>メジャー大会</h2><span>名人戦・全日本選手権・王座戦（部門別を含む）</span></div>
         <div class="tiles">${tiles(p.major)}</div>
       </section>` : ''}
+      ${blockTable(p)}
       <div class="tools">
         <div class="chips" id="pf"></div>
+        <div class="chips" id="pb"></div>
         <input type="search" id="eq" placeholder="大会名・年で絞り込み（例：名人戦、2019）" value="${esc(sv.q)}" aria-label="大会を絞り込み">
       </div>
       <div id="hist"></div>
       <footer>大会名をタップすると、その大会でのこの選手の全対局が見られます。「予選」の大会は入賞回数に数えていません。</footer>`;
     app.querySelector('#eq').addEventListener('input', e => { sv.q = e.target.value; renderHist(); });
+    app.querySelectorAll('[data-block]').forEach(r => {
+      const pick = () => {
+        sv.b = sv.b === r.dataset.block ? '' : r.dataset.block; renderHist();
+        if (sv.b) document.getElementById('pf').scrollIntoView({ block: 'start', behavior: 'smooth' });
+      };
+      r.addEventListener('click', pick);
+      r.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
+    });
     renderHist();
     window.scrollTo(0, 0);
 
@@ -463,8 +500,13 @@
       pf.innerHTML = filters.map(([v, l, f]) => `<button class="chip" data-f="${v}" aria-pressed="${sv.f === v}">${l}（${p.e.filter(f).length}）</button>`).join('');
       pf.querySelectorAll('[data-f]').forEach(b => b.addEventListener('click', () => { sv.f = b.dataset.f; renderHist(); }));
       const f = filters.find(x => x[0] === sv.f)[2];
+      const pb = document.getElementById('pb');
+      pb.innerHTML = sv.b ? `<button class="chip" data-clear aria-pressed="true">${esc(blockLabel(sv.b))}の大会だけ ✕</button>` : '';
+      pb.hidden = !sv.b;
+      if (sv.b) pb.querySelector('[data-clear]').addEventListener('click', () => { sv.b = ''; renderHist(); });
+      app.querySelectorAll('[data-block]').forEach(r => r.setAttribute('aria-pressed', r.dataset.block === sv.b));
       const q = norm(sv.q);
-      const list = p.e.filter(x => f(x) && (!q || norm(x.t.name + x.t.date + ymd(x.t.date)).includes(q))).slice().reverse();
+      const list = p.e.filter(x => f(x) && (!sv.b || x.t.block === sv.b) && (!q || norm(x.t.name + x.t.date + ymd(x.t.date)).includes(q))).slice().reverse();
       let h = '', year = '';
       for (const x of list) {
         const y = x.t.date.slice(0, 4);
@@ -472,7 +514,7 @@
         const top = !x.t.prelim && x.rank >= 1 && x.rank <= 3;
         h += `<a class="row" href="#/t/${x.t.id}/u/${encodeURIComponent(p.key)}">
           <span class="rk num${top ? ' top' : ''}">${x.rank || '−'}</span>
-          <span class="who"><div class="nm">${esc(x.t.name)}${x.t.major ? '<span class="tag">メジャー</span>' : ''}${x.t.prelim ? '<span class="tag gray">予選</span>' : ''}</div><div class="sub">${ymd(x.t.date)} ・ ${x.t.count}名中 ${x.rank ? x.rank + '位' : ''}</div></span>
+          <span class="who"><div class="nm">${esc(x.t.name)}${x.t.major ? '<span class="tag">メジャー</span>' : ''}${x.t.prelim ? '<span class="tag gray">予選</span>' : ''}</div><div class="sub">${ymd(x.t.date)} ・ ${esc(blockLabel(x.t.block))} ・ ${x.t.count}名中 ${x.rank ? x.rank + '位' : ''}</div></span>
           <span class="right"><span class="wl num">${x.w}勝${x.l}敗${x.d ? x.d + '分' : ''}</span>${top ? `<span class="medal m${x.rank}">${['優勝', '準優勝', '3位'][x.rank - 1]}</span>` : ''}</span>
         </a>`;
       }
@@ -481,7 +523,7 @@
   }
 
   /* ---------------- すべての大会 ---------------- */
-  const av = { q: '' };
+  const av = { q: '', b: '' };
   async function renderAll(year) {
     document.title = 'すべての大会 | メジャー大会戦績';
     if (!ALL) loading('all');
@@ -497,15 +539,22 @@
       <div class="tools">
         <input type="search" id="aq" placeholder="大会名で検索（例：流山オープン、九州）" value="${esc(av.q)}" aria-label="大会を検索">
         <div class="chips" id="years">${years.map(y => `<a class="chip" href="#/all/${y}" aria-pressed="${y === year}">${y}</a>`).join('')}</div>
+        <div class="chips" id="ab">${['', ...BLOCKS].map(b => `<button class="chip" data-b="${esc(b)}" aria-pressed="${av.b === b}">${b ? esc(blockLabel(b)) : 'すべてのブロック'}</button>`).join('')}</div>
       </div>
       <div id="alist"></div>`;
     app.querySelector('#aq').addEventListener('input', e => { av.q = e.target.value; renderAllList(); });
+    app.querySelectorAll('#ab [data-b]').forEach(b => b.addEventListener('click', () => {
+      av.b = b.dataset.b;
+      app.querySelectorAll('#ab [data-b]').forEach(x => x.setAttribute('aria-pressed', x === b));
+      renderAllList();
+    }));
     renderAllList();
 
     function renderAllList() {
       const q = norm(av.q);
       document.getElementById('years').hidden = !!q;
       let list = q ? ALL.T.filter(t => norm(t.name).includes(q)) : ALL.T.filter(t => t.date.startsWith(year));
+      if (av.b) list = list.filter(t => t.block === av.b);
       list = list.slice().reverse();
       const more = list.length > 300 ? list.length - 300 : 0;
       list = list.slice(0, 300);
@@ -515,7 +564,7 @@
         if (q && y !== y0) { h += `<div class="grouphead">${y}年</div>`; y0 = y; }
         h += `<a class="row" href="#/t/${t.id}">
           <span class="rk dt num">${t.date.slice(5).replace('-', '.')}</span>
-          <span class="who"><div class="nm">${esc(t.name)}${t.major ? '<span class="tag">メジャー</span>' : ''}${t.prelim ? '<span class="tag gray">予選</span>' : ''}</div><div class="sub">${t.count}名・${t.rounds}回戦</div></span>
+          <span class="who"><div class="nm">${esc(t.name)}${t.major ? '<span class="tag">メジャー</span>' : ''}${t.prelim ? '<span class="tag gray">予選</span>' : ''}</div><div class="sub">${esc(blockLabel(t.block))} ・ ${t.count}名・${t.rounds}回戦</div></span>
           <span class="right"><span class="wl">${t.winner ? `<em class="w1">1位</em>${esc(t.winner.name)}` : ''}</span></span>
         </a>`;
       }

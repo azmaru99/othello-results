@@ -187,3 +187,16 @@ table.ranking td.m{color:var(--muted)}
   table.ranking td small{display:block;margin-left:0}
   table.ranking th,table.ranking td{padding:8px 6px}
 }
+
+/* ---- ブロック ---- */
+h2.sec small{font-family:var(--f-body);font-size:12px;font-weight:500;color:var(--muted);margin-left:8px}
+.sel{display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700;color:var(--muted)}
+.sel select{font:inherit;font-size:15px;font-weight:500;color:var(--fg);background:var(--surface);border:1px solid var(--line);border-radius:9px;padding:9px 10px;max-width:100%}
+table.ranking.blocks td:nth-child(2){width:auto}
+table.ranking.blocks td:first-child{text-align:left;font-weight:700;width:100%}
+table.ranking.blocks th:first-child{text-align:left}
+table.ranking.blocks tbody tr{cursor:pointer}
+table.ranking.blocks tbody tr:hover{background:var(--board-soft)}
+table.ranking.blocks tbody tr[aria-pressed="true"]{background:var(--board-soft);box-shadow:inset 3px 0 0 var(--board)}
+table.ranking.blocks tbody tr:focus-visible{outline:2px solid var(--board);outline-offset:-2px}
+.note{font-size:12px;color:var(--muted);margin:8px 2px 0}
