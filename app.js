@@ -35,7 +35,8 @@
         p.major = medals(p.e, x => x.t.major);
         for (const x of p.e) if (x.rank === 1 && !x.t.winner) x.t.winner = p;
         const last = p.e[p.e.length - 1];
-        p.rate = last && last.rate; p.lastDate = last ? last.t.date : '';
+        const lastRated = p.e.slice().reverse().find(x => x.rate);
+        p.rate = lastRated && lastRated.rate; p.rateDate = lastRated ? lastRated.t.date : ''; p.lastDate = last ? last.t.date : '';
         return p;
       });
       ALL = { T, byId, P, byKey: new Map(P.map(p => [p.key, p])) };
@@ -225,6 +226,8 @@
   }
 
   const tTitle = t => t.event ? title(t) : t.name;
+  // 大会のデータの出どころ：連盟の大会結果ページ・自作レーティングサイト・連盟レーティング
+  const srcLabel = (t, comp, own, rate) => !t.src ? rate : t.src.includes('competition_result') ? comp : own;
 
   async function renderTournament(id, openIdx, openKey) {
     app.innerHTML = '<p class="empty">読み込み中…</p>';
@@ -248,7 +251,7 @@
       <header>
         <div class="eyebrow">${T.event ? `<a href="#/">← メジャー大会</a>` : `<a href="#/all/${T.date.slice(0, 4)}">← ${T.date.slice(0, 4)}年の大会</a>`} ・ ${ymd(T.date)}</div>
         <h1>${esc(tTitle(T))}${T.event && T.division !== '本戦' ? `<br><span style="font-size:.7em">${esc(T.division)}</span>` : ''}</h1>
-        <div class="meta">${T.event ? '全国大会' : esc(blockLabel(T.block))} ・ ${P.length}名参加 ・ ${T.rounds}回戦${yearsHint} ・ <a href="${esc(T.src || SRC + T.id)}" target="_blank" rel="noopener">${T.src ? '元のページ（自作レーティングサイト）' : '連盟レーティングの元ページ'}</a></div>
+        <div class="meta">${T.event ? '全国大会' : esc(blockLabel(T.block))} ・ ${P.length}名参加 ・ ${T.rounds}回戦${yearsHint} ・ <a href="${esc(T.src || SRC + T.id)}" target="_blank" rel="noopener">${srcLabel(T, '元のページ（連盟の大会結果）', '元のページ（自作レーティングサイト）', '連盟レーティングの元ページ')}</a></div>
       </header>
       ${sibs.length > 1 ? `<nav class="sib" aria-label="同じ大会のほかの部門">${sibs.map(s => `<a href="#/t/${s.id}" ${s.id === T.id ? 'aria-current="page"' : ''}>${esc(s.division)}</a>`).join('')}</nav>` : ''}
       ${top.length ? `<section class="final">
@@ -261,7 +264,7 @@
         <button role="tab" data-tab="games" aria-selected="${view.tab === 'games'}">対局表</button>
       </div>
       <div id="body"></div>
-      <footer>出典：<a href="${esc(T.src || SRC + T.id)}" target="_blank" rel="noopener">${T.src ? '自作レーティングサイト' : '日本オセロ連盟レーティング'}「${esc(T.name)}」</a>${T.src ? '（連盟のページにまだ載っていない大会。石数の記録なし）' : ''}。順位は元ページの掲載順。名前をタップすると全対局が見られます。</footer>`;
+      <footer>出典：<a href="${esc(T.src || SRC + T.id)}" target="_blank" rel="noopener">${srcLabel(T, '日本オセロ連盟 大会結果', '自作レーティングサイト', '日本オセロ連盟レーティング')}「${esc(T.name)}」</a>${srcLabel(T, '（連盟レーティングにまだ載っていない大会）', '（連盟のページにまだ載っていない大会。石数の記録なし）', '')}。順位は元ページの掲載順。名前をタップすると全対局が見られます。</footer>`;
     app.querySelectorAll('[data-tab]').forEach(b => b.addEventListener('click', () => {
       view.tab = b.dataset.tab;
       app.querySelectorAll('[data-tab]').forEach(x => x.setAttribute('aria-selected', x === b));
@@ -459,7 +462,7 @@
     const tile = (n, l, cls = '') => `<div class="tile${cls}"><b class="num">${n}</b><span>${l}</span></div>`;
     const tiles = m => `${tile(m[0], '優勝', ' gold')}${tile(m[1], '準優勝')}${tile(m[2], '3位')}${tile(m[3], '出場')}`;
     const best = p.e.filter(x => !x.t.prelim && x.rank).sort((a, b) => a.rank - b.rank)[0];
-    const meta = [p.region, p.dan, p.rate ? `レート ${p.rate}（${ymd(p.lastDate)}時点）` : '', p.other.length ? `別表記：${p.other.join('、')}` : ''].filter(Boolean);
+    const meta = [p.region, p.dan, p.rate ? `レート ${p.rate}（${ymd(p.rateDate)}時点）` : '', p.other.length ? `別表記：${p.other.join('、')}` : ''].filter(Boolean);
     app.innerHTML = `${nav('players')}
       <header>
         <div class="eyebrow"><a href="#/players">← 選手の戦績</a></div>
