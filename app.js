@@ -91,7 +91,7 @@
     return data[id] || null;
   }
 
-  const nav = cur => `<nav class="topnav" aria-label="ページ">${[['#/', 'major', 'メジャー大会'], ['#/players', 'players', '選手の戦績'], ['#/all', 'all', 'すべての大会']]
+  const nav = cur => `<nav class="topnav" aria-label="ページ">${[['#/', 'major', 'メジャー大会'], ['#/players', 'players', '選手の戦績'], ['#/all', 'all', 'すべての大会'], ['#/year', 'year', '年間成績']]
     .map(([h, k, l]) => `<a href="${h}"${cur === k ? ' aria-current="page"' : ''}>${l}</a>`).join('')}</nav>`;
 
   /* ---------------- トップ：大会一覧 ---------------- */
@@ -572,6 +572,82 @@
     }
   }
 
+  /* ---------------- 年間成績：ブロックごとの年間優勝回数・勝ち数 ---------------- */
+  const yv = { sort: ls.get('ysort') === 'w' ? 'w' : 'win' };
+  async function renderYear(year, block) {
+    document.title = '年間成績 | メジャー大会戦績';
+    if (!ALL) loading('year');
+    try { await loadAll(); } catch (e) { return failed(); }
+    const years = [...new Set(ALL.T.map(t => t.date.slice(0, 4)))].sort().reverse();
+    if (!years.includes(year)) year = years[0];
+    if (!BLOCKS.includes(block)) block = '';
+    const href = (y, b) => `#/year/${y}${b ? '/' + encodeURIComponent(b) : ''}`;
+    const inScope = t => t.date.startsWith(year) && (!block || t.block === block);
+    // 選手ごとに、その年・そのブロックの大会の 出場・優勝・勝・敗・分 を数える
+    const all = [];
+    for (const p of ALL.P) {
+      let n = 0, win = 0, w = 0, l = 0, d = 0;
+      for (const x of p.e) {
+        if (!inScope(x.t)) continue;
+        n++; w += x.w || 0; l += x.l || 0; d += x.d || 0;
+        if (x.rank === 1 && !x.t.prelim) win++;
+      }
+      if (n) all.push({ p, n, win, w, l, d });
+    }
+    const tcount = ALL.T.filter(inScope).length;
+    const label = block ? blockLabel(block) : 'すべてのブロック';
+    app.innerHTML = `${nav('year')}
+      <header>
+        <div class="eyebrow">${years[years.length - 1]}〜${years[0]}年</div>
+        <h1>年間成績</h1>
+        <div class="meta">ブロックごとに、その年の優勝回数と勝ち数を選手別にまとめた表です。</div>
+      </header>
+      <div class="tools">
+        <div class="chips" id="years">${years.map(y => `<a class="chip" href="${href(y, block)}" aria-pressed="${y === year}">${y}</a>`).join('')}</div>
+        <label class="sel">ブロック
+          <select id="yb"><option value=""${block ? '' : ' selected'}>すべてのブロック</option>${BLOCKS.map(b => `<option value="${esc(b)}"${b === block ? ' selected' : ''}>${esc(blockLabel(b))}</option>`).join('')}</select></label>
+        <div class="chips" id="ys">${[['win', '優勝回数の順'], ['w', '勝ち数の順']].map(([k, l]) => `<button class="chip" data-s="${k}" aria-pressed="${yv.sort === k}">${l}</button>`).join('')}</div>
+      </div>
+      <div id="ybody"></div>
+      <footer>年は1月〜12月（大会の日付）で区切っています。優勝は大会ページの1位で、大会名に「予選」が入る大会は数えていません。勝ち数はその年・そのブロックの大会で勝った対局の数です（引き分けは含みません）。同じ大会の別クラス（B級など）や部門も、それぞれ1大会として数えます。ブロックは大会名の地名から決めています。</footer>`;
+    app.querySelector('#yb').addEventListener('change', e => { location.hash = href(year, e.target.value); });
+    app.querySelectorAll('#ys [data-s]').forEach(b => b.addEventListener('click', () => {
+      yv.sort = b.dataset.s; ls.set('ysort', yv.sort);
+      app.querySelectorAll('#ys [data-s]').forEach(x => x.setAttribute('aria-pressed', x === b));
+      renderYearBody();
+    }));
+    renderYearBody();
+
+    function renderYearBody() {
+      const key = yv.sort === 'w' ? (r => [r.w, r.win]) : (r => [r.win, r.w]);
+      const list = all.slice().sort((a, b) => { const x = key(a), y = key(b); return y[0] - x[0] || y[1] - x[1] || a.n - b.n || a.p.name.localeCompare(b.p.name, 'ja'); });
+      let rank = 0, prev = '';
+      list.forEach((r, i) => { const sig = key(r).join(','); if (sig !== prev) { rank = i + 1; prev = sig; } r.rank = rank; });
+      const shown = list.slice(0, 300);
+      const rows = shown.map(r => `<tr><td class="num c">${r.rank}</td>
+          <td><a href="${playerHref(r.p.key)}">${esc(r.p.name)}</a><small>${esc(r.p.region)}</small></td>
+          <td class="num g">${r.win || ''}</td><td class="num">${r.w}</td><td class="num m">${r.l}</td><td class="num m">${r.n}</td></tr>`).join('');
+      const el = document.getElementById('ybody');
+      el.innerHTML = `<h2 class="sec">${esc(year)}年 ${esc(label)}<small>${tcount}大会・${list.length}人</small></h2>
+        ${rows ? `<div class="tablewrap"><table class="ranking"><thead><tr><th>順位</th><th>選手</th><th>優勝</th><th>勝ち数</th><th>負け数</th><th>出場</th></tr></thead><tbody>${rows}</tbody></table></div>
+        ${list.length > shown.length ? `<p class="note">上位${shown.length}人まで表示しています（全${list.length}人はCSVに入っています）。</p>` : ''}
+        <div class="tools" style="margin-top:12px"><div class="chips"><button class="chip" id="ycsv">この表をCSVで保存（Excelで開けます）</button></div></div>`
+        : '<p class="empty">この年・このブロックの大会はありません。</p>'}`;
+      const btn = el.querySelector('#ycsv');
+      if (btn) btn.addEventListener('click', () => {
+        const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+        const lines = [['順位', '選手', '地区', '優勝', '勝ち数', '負け数', '引き分け', '出場'].map(q).join(',')]
+          .concat(list.map(r => [r.rank, r.p.name, r.p.region, r.win, r.w, r.l, r.d, r.n].map(q).join(',')));
+        const blob = new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `年間成績_${year}_${block || 'すべてのブロック'}.csv`;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      });
+    }
+  }
+
   /* ---------------- 画面の切り替え ---------------- */
   async function route() {
     try {
@@ -583,6 +659,7 @@
       if ((m = h.match(/^#\/p\/([^/]+)/))) await renderPlayer(decodeURIComponent(m[1]));
       else if (h.startsWith('#/players')) await renderPlayers();
       else if ((m = h.match(/^#\/all(?:\/(\d{4}))?/))) await renderAll(m[1]);
+      else if ((m = h.match(/^#\/year(?:\/(\d{4}))?(?:\/([^/]+))?/))) await renderYear(m[1], m[2] ? decodeURIComponent(m[2]) : '');
       else renderHome();
       window.scrollTo(0, 0);
     } catch (e) {
