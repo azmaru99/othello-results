@@ -1,0 +1,30 @@
+name: 大会結果の取り込み
+
+on:
+  schedule:
+    - cron: '0 21 * * 0,2'   # 毎週 月曜と水曜の朝6時（日本時間）
+  workflow_dispatch:          # 「Run workflow」ボタンで今すぐ動かす
+
+permissions:
+  contents: write
+
+concurrency: update-results
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 連盟の大会結果ページから新しい大会を取り込む
+        run: python3 fetch_competition.py
+      - name: 変わったファイルを保存する
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git add players.json y*.json competition_cache.json
+          if git diff --cached --quiet; then
+            echo "新しい大会はありませんでした"
+          else
+            git commit -m "連盟の大会結果から新しい大会を取り込み"
+            git push
+          fi
